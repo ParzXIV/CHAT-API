@@ -1,92 +1,69 @@
 """
-LangChain LLM integration service.
+Claude integration through the official `anthropic` SDK.
 
-Builds one chat model per tenant (cached), assembles the message list and
-streams replies. Providers are selected by the tenant's `llm.provider`.
+Builds one async client per tenant model (cached), assembles the request and
+streams replies. The model name, token limit and effort come from the
+tenant's config (which defaults to the deployment settings); nothing here
+names a model.
+
+Claude Haiku 5.5 notes (checked against the Anthropic docs):
+- It rejects non-default temperature/top_p/top_k, so none are sent.
+- Adaptive thinking is on by default and thinking tokens count toward
+  `max_tokens`, so `output_config.effort` is always sent (low for chat).
+- It can decline a request: HTTP 200 with `stop_reason == "refusal"`. There
+  is no server-side fallback for it, so the refusal is handled here.
 """
 
 import logging
 from typing import AsyncGenerator, Optional
 
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
-from langchain_core.language_models import BaseChatModel
+import anthropic
 
 from app.models.schemas import ChatMessage
 from app.tenants import LlmConfig, Tenant
 
 logger = logging.getLogger(__name__)
 
-_llm_cache: dict[str, BaseChatModel] = {}
+REFUSAL_REPLY = (
+    "Sorry, I can't help with that one. Is there something else I can help you with, "
+    "or would you like to speak with a person?"
+)
+TRUNCATED_REPLY = "Sorry, I couldn't finish that answer. Could you try asking again, or ask in a shorter way?"
+
+_client_cache: dict[str, anthropic.AsyncAnthropic] = {}
 
 
 def clear_llm_cache() -> None:
-    _llm_cache.clear()
+    _client_cache.clear()
 
 
-def build_llm(config: LlmConfig) -> BaseChatModel:
+def build_client(config: LlmConfig) -> anthropic.AsyncAnthropic:
     """
-    Construct a LangChain chat model from an LLM config.
+    Construct an Anthropic client from an LLM config.
 
     Raises:
         RuntimeError: If the API key is missing
-        ValueError: If the provider is not supported
     """
     if not config.api_key:
-        env_name = config.api_key_env or f"{config.provider.upper()}_API_KEY"
-        raise RuntimeError(f"{env_name} environment variable is required")
-
-    if config.provider == "openai":
-        from langchain_openai import ChatOpenAI
-
-        return ChatOpenAI(
-            model=config.model,
-            api_key=config.api_key,
-            max_tokens=config.max_tokens,
-            temperature=config.temperature,
-            streaming=True,
-        )
-
-    if config.provider == "anthropic":
-        from langchain_anthropic import ChatAnthropic
-
-        return ChatAnthropic(
-            model=config.model,
-            api_key=config.api_key,
-            max_tokens=config.max_tokens,
-            temperature=config.temperature,
-            streaming=True,
-        )
-
-    if config.provider == "gemini":
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        # Temperature is intentionally left at the model default: Google
-        # recommends against lowering it on Gemini 3+ models.
-        return ChatGoogleGenerativeAI(
-            model=config.model,
-            api_key=config.api_key,
-            max_tokens=config.max_tokens,
-        )
-
-    raise ValueError(f"Unsupported LLM provider: {config.provider}")
+        raise RuntimeError(f"{config.api_key_env} environment variable is required")
+    return anthropic.AsyncAnthropic(api_key=config.api_key)
 
 
-def get_llm(tenant: Tenant, candidate: int = 0) -> BaseChatModel:
-    """The tenant's chat model (primary or a fallback), built on first use and cached."""
+def get_client(tenant: Tenant, candidate: int = 0) -> anthropic.AsyncAnthropic:
+    """The tenant's client (primary or a fallback model), built on first use and cached."""
     key = f"{tenant.id}#{candidate}"
-    llm = _llm_cache.get(key)
-    if llm is None:
-        llm = build_llm(tenant.llm_candidates[candidate])
-        _llm_cache[key] = llm
-    return llm
+    client = _client_cache.get(key)
+    if client is None:
+        client = build_client(tenant.llm_candidates[candidate])
+        _client_cache[key] = client
+    return client
 
 
-_FALLBACK_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504}
+_FALLBACK_STATUSES = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 _FALLBACK_MARKERS = (
-    "rate limit", "ratelimit", "resource_exhausted", "quota", "credit",
-    "overloaded", "unavailable", "high demand", "not found", "no longer available",
-    "internal server", "server error", "timeout", "timed out", "connection",
-    "503", "502", "504", "429",
+    "rate limit", "ratelimit", "quota", "credit", "overloaded", "unavailable",
+    "not found", "internal server", "server error", "timeout", "timed out",
+    "connection", "503", "502", "504", "529", "429",
 )
 
 
@@ -94,119 +71,113 @@ def should_fall_back(error: BaseException) -> bool:
     """
     Would a different model plausibly succeed?
 
-    True for overload, rate limits, exhausted quota or credit, withdrawn
-    models, upstream 5xx and connection failures. False for errors a second
-    model would repeat: invalid requests, content policy, authentication.
+    True for overload, rate limits, exhausted credit, withdrawn models,
+    upstream 5xx and connection failures. False for errors a second model
+    would repeat: invalid requests and authentication problems.
     """
-    status = getattr(error, "status_code", None) or getattr(error, "code", None)
+    status = getattr(error, "status_code", None)
     if isinstance(status, int):
         if status in _FALLBACK_STATUSES:
             return True
         if status in (400, 401, 403, 422):
             return False
     haystack = f"{type(error).__name__} {error}".lower()
-    if any(word in haystack for word in ("invalid_argument", "permission_denied", "unauthenticated", "api key not valid", "invalid api key", "content policy", "safety")):
+    if any(word in haystack for word in ("invalid_request", "authentication", "permission", "invalid x-api-key")):
         return False
     return any(marker in haystack for marker in _FALLBACK_MARKERS)
 
 
-def chunk_text(chunk) -> str:
+def build_system_prompt(tenant: Tenant, locale: str) -> str:
+    """The tenant's prompt for the locale."""
+    return tenant.prompt(locale)
+
+
+def build_messages(messages: list[ChatMessage]) -> list[dict]:
     """
-    Extract plain text from a streamed message chunk.
+    Convert API messages to Anthropic messages.
 
-    Providers may return content as a plain string or as a list of
-    content blocks; only text blocks are forwarded to the client.
+    Client-supplied system messages are dropped: the prompt is ours. The API
+    needs the first message to be from the user and rejects empty content, so
+    leading assistant turns (such as the widget greeting) and blanks are dropped.
     """
-    content = chunk.content
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type", "text") == "text":
-                parts.append(block.get("text", ""))
-        return "".join(parts)
-    return ""
-
-
-def build_system_prompt(tenant: Tenant, locale: str, context_chunks: Optional[list[dict]] = None) -> str:
-    """The tenant's prompt for the locale, with retrieved context prepended when present."""
-    prompt = tenant.prompt(locale)
-    if not context_chunks:
-        return prompt
-
-    context_text = "\n\n---\n\n".join(
-        f"[Source: {chunk.get('filename', 'Unknown')}]\n{chunk.get('text', '')}"
-        for chunk in context_chunks
-    )
-    return (
-        "The following information has been retrieved from the knowledge base "
-        "to help answer the user's question:\n\n"
-        f"<retrieved_context>\n{context_text}\n</retrieved_context>\n\n"
-        "Use this context to inform your response when relevant. "
-        "If the context doesn't contain the answer, say so clearly.\n\n---\n\n"
-        f"{prompt}"
-    )
-
-
-def build_langchain_messages(
-    messages: list[ChatMessage],
-    locale: str,
-    tenant: Tenant,
-    context_chunks: Optional[list[dict]] = None,
-) -> list:
-    """
-    Convert API messages to LangChain messages, led by the system prompt.
-
-    Client-supplied system messages are dropped: the prompt is ours.
-    """
-    langchain_messages = [SystemMessage(content=build_system_prompt(tenant, locale, context_chunks))]
+    converted: list[dict] = []
     for msg in messages:
-        if msg.role == "user":
-            langchain_messages.append(HumanMessage(content=msg.content))
-        elif msg.role == "assistant":
-            langchain_messages.append(AIMessage(content=msg.content))
-    return langchain_messages
+        if msg.role not in ("user", "assistant") or not msg.content.strip():
+            continue
+        if not converted and msg.role == "assistant":
+            continue
+        converted.append({"role": msg.role, "content": msg.content})
+    return converted
 
 
-async def generate_response(
-    messages: list[ChatMessage],
-    locale: str,
-    tenant: Tenant,
-    context_chunks: Optional[list[dict]] = None,
-) -> str:
-    """Complete (non-streaming) reply, trying fallback models on retryable failures."""
-    langchain_messages = build_langchain_messages(messages, locale, tenant, context_chunks)
+def request_params(config: LlmConfig, system: str, messages: list[dict]) -> dict:
+    """The Messages API request. No sampling parameters (Claude Haiku 5.5 rejects them)."""
+    return {
+        "model": config.model,
+        "max_tokens": config.max_tokens,
+        # A list of blocks, so a cache_control breakpoint can be added to it later.
+        "system": [{"type": "text", "text": system}],
+        "messages": messages,
+        "output_config": {"effort": config.effort},
+    }
+
+
+def message_text(message: anthropic.types.Message) -> str:
+    """Plain text of a response; thinking and other blocks are not forwarded."""
+    return "".join(block.text for block in message.content if block.type == "text")
+
+
+def _log_usage(tenant: Tenant, config: LlmConfig, message: anthropic.types.Message) -> None:
+    usage = message.usage
     logger.info(
-        f"Generating response: tenant={tenant.id}, messages={len(messages)}, "
-        f"context={len(context_chunks or [])}"
+        f"tenant={tenant.id} model={config.model} stop={message.stop_reason} "
+        f"input_tokens={usage.input_tokens} output_tokens={usage.output_tokens}"
     )
-    candidates = tenant.llm_candidates
-    for index, config in enumerate(candidates):
-        try:
-            response = await get_llm(tenant, index).ainvoke(langchain_messages)
-            return chunk_text(response)
-        except Exception as error:
-            if index == len(candidates) - 1 or not should_fall_back(error):
-                raise
-            _log_fallback(tenant, config, candidates[index + 1], error)
-    raise RuntimeError("no model candidates configured")
+
+
+def _fallback_text(message: anthropic.types.Message, produced: bool) -> Optional[str]:
+    """What to tell the visitor when the model refused or ran out of tokens without answering."""
+    if message.stop_reason == "refusal":
+        category = getattr(getattr(message, "stop_details", None), "category", None)
+        logger.warning(f"Model declined the request (category={category})")
+        return None if produced else REFUSAL_REPLY
+    if message.stop_reason == "max_tokens" and not produced:
+        logger.warning("Reply hit max_tokens before any text (thinking can use the whole budget)")
+        return TRUNCATED_REPLY
+    return None
 
 
 def _log_fallback(tenant: Tenant, failed: LlmConfig, next_config: LlmConfig, error: BaseException) -> None:
     logger.warning(
-        f"tenant={tenant.id} fell back from {failed.provider}/{failed.model} "
-        f"to {next_config.provider}/{next_config.model}: {type(error).__name__}: {str(error)[:200]}"
+        f"tenant={tenant.id} fell back from {failed.model} to {next_config.model}: "
+        f"{type(error).__name__}: {str(error)[:200]}"
     )
 
 
+async def generate_response(messages: list[ChatMessage], locale: str, tenant: Tenant) -> str:
+    """Complete (non-streaming) reply, trying fallback models on retryable failures."""
+    system = build_system_prompt(tenant, locale)
+    converted = build_messages(messages)
+    logger.info(f"Generating response: tenant={tenant.id}, messages={len(converted)}")
+    candidates = tenant.llm_candidates
+    for index, config in enumerate(candidates):
+        try:
+            response = await get_client(tenant, index).messages.create(
+                **request_params(config, system, converted)
+            )
+        except Exception as error:
+            if index == len(candidates) - 1 or not should_fall_back(error):
+                raise
+            _log_fallback(tenant, config, candidates[index + 1], error)
+            continue
+        _log_usage(tenant, config, response)
+        text = message_text(response)
+        return text or _fallback_text(response, produced=False) or ""
+    raise RuntimeError("no model candidates configured")
+
+
 async def generate_response_stream(
-    messages: list[ChatMessage],
-    locale: str,
-    tenant: Tenant,
-    context_chunks: Optional[list[dict]] = None,
+    messages: list[ChatMessage], locale: str, tenant: Tenant
 ) -> AsyncGenerator[str, None]:
     """
     Streaming reply, yielding text as it arrives.
@@ -215,20 +186,25 @@ async def generate_response_stream(
     producing any text. Once text has been streamed the request stays on that
     model, so a reply is never spliced from two models.
     """
-    langchain_messages = build_langchain_messages(messages, locale, tenant, context_chunks)
-    logger.info(
-        f"Streaming response: tenant={tenant.id}, messages={len(messages)}, "
-        f"context={len(context_chunks or [])}"
-    )
+    system = build_system_prompt(tenant, locale)
+    converted = build_messages(messages)
+    logger.info(f"Streaming response: tenant={tenant.id}, messages={len(converted)}")
     candidates = tenant.llm_candidates
     for index, config in enumerate(candidates):
         produced = False
         try:
-            async for chunk in get_llm(tenant, index).astream(langchain_messages):
-                text = chunk_text(chunk)
-                if text:
-                    produced = True
-                    yield text
+            async with get_client(tenant, index).messages.stream(
+                **request_params(config, system, converted)
+            ) as stream:
+                async for text in stream.text_stream:
+                    if text:
+                        produced = True
+                        yield text
+                final = await stream.get_final_message()
+            _log_usage(tenant, config, final)
+            notice = _fallback_text(final, produced)
+            if notice:
+                yield notice
             return
         except Exception as error:
             if produced or index == len(candidates) - 1 or not should_fall_back(error):

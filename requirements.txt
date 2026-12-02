@@ -7,12 +7,8 @@ pydantic-settings>=2.1.0
 # SSE Streaming
 sse-starlette>=2.0.0
 
-# LangChain (use latest for better Windows compatibility)
-langchain>=0.1.0
-langchain-openai>=0.0.5
-langchain-anthropic>=0.1.0
-langchain-google-genai>=4.0.0
-langchain-core>=0.1.0
+# LLM: official Anthropic SDK
+anthropic>=2.0.0
 
 # Tenant configuration
 pyyaml>=6.0.0
@@ -22,12 +18,7 @@ slowapi>=0.1.9
 
 # Utilities
 python-dotenv>=1.0.0
-httpx>=0.26.0
 
-# RAG System
-pinecone>=5.0.0
-google-cloud-storage>=2.14.0
-pypdf>=3.17.0
-python-multipart>=0.0.6
+# Site crawler
+httpx>=0.26.0
 beautifulsoup4>=4.12.0
-tiktoken>=0.5.0

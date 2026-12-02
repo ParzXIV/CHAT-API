@@ -18,23 +18,14 @@ class Settings(BaseSettings):
     # Unset = one implicit tenant built from the variables below.
     tenants_file: Optional[str] = None
 
-    # Bearer token required by endpoints that change a knowledge base
-    # (upload, delete, crawl). Unset = open, with a startup warning.
-    admin_token: str = ""
-
-    # LLM Provider Configuration
-    llm_provider: Literal["openai", "anthropic", "gemini"] = "openai"
-    openai_api_key: str = ""
+    # LLM (Anthropic Claude via the official `anthropic` SDK).
+    # The key lives only in the environment. The model name is configuration,
+    # never hard-coded in logic; tenants may override it in their own config.
     anthropic_api_key: str = ""
-    gemini_api_key: str = ""
-
-    # Model Configuration
-    openai_model: str = "gpt-4o-mini"
-    anthropic_model: str = "claude-3-haiku-20240307"
-    # Flash-Lite has the highest free-tier daily request quota and does not
-    # "think" by default. Non-lite Flash models spend most of MAX_TOKENS on
-    # thinking and return truncated answers unless MAX_TOKENS is raised a lot.
-    gemini_model: str = "gemini-3.1-flash-lite"
+    anthropic_model: str = "claude-haiku-5-5"
+    # Thinking depth. Claude Haiku 5.5 thinks by default and thinking tokens
+    # count against MAX_TOKENS, so chat replies use a low effort.
+    anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
 
     # Custom System Prompt (optional - overrides default)
     # Can be a string or path to a file
@@ -43,8 +34,9 @@ class Settings(BaseSettings):
     system_prompt_file: Optional[str] = None  # Path to prompts JSON file
 
     # Generation Settings
-    max_tokens: int = 512  # Reduced from 1024 to save tokens
-    temperature: float = 0.7
+    # Upper bound for one reply, thinking included. Claude Haiku 5.5 rejects
+    # non-default sampling parameters, so there is no temperature setting.
+    max_tokens: int = 1024
 
     # Rate Limiting
     rate_limit_requests: int = 20
@@ -63,23 +55,6 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     host: str = "0.0.0.0"
     port: int = 8080
-
-    # RAG - Pinecone Configuration
-    pinecone_api_key: str = ""
-    pinecone_index: str = "chat-api-rag"
-
-    # RAG - Google Cloud Storage Configuration
-    gcs_bucket: str = "chat-api-rag-documents"
-    gcs_prefix: str = "documents"
-
-    # RAG - Document Processing
-    rag_chunk_size: int = 512
-    rag_chunk_overlap: int = 64
-    rag_max_file_size_mb: int = 10
-
-    # RAG - Query Configuration
-    rag_default_top_k: int = 5
-    rag_min_score_threshold: float = 0.1
 
     @property
     def cors_origins_list(self) -> list[str]:

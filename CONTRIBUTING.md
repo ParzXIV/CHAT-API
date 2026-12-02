@@ -26,8 +26,8 @@ docker run --rm -v "$PWD:/src" -w /src chat-api sh -c "pip install -q pytest pyt
 pytest -q
 ```
 
-The suite runs offline in about two seconds: the model is swapped for a
-canned one and storage and vector services are mocked at the boundary. A
+The suite runs offline in about two seconds: the Anthropic client is swapped for
+a canned one (`tests/fakes.py`). A
 change that needs a real API key to test probably belongs behind a mock.
 
 ## Make a change

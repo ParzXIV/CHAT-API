@@ -1,8 +1,8 @@
 """
 CHAT-API - FastAPI application.
 
-A drop-in assistant backend for websites: streaming chat, pluggable LLM
-providers, optional knowledge base, one deployment for many sites.
+A website assistant backend: streaming chat answered by Claude, one
+deployment for many sites.
 """
 
 import logging
@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routes import health, chat, rag, widget
+from app.routes import health, chat, widget
 from app.tenants import TenantRegistry, build_registry
 
 settings = get_settings()
@@ -31,15 +31,8 @@ async def lifespan(app: FastAPI):
     registry: TenantRegistry = app.state.registry
     logger.info(f"Starting {settings.app_name} ({settings.app_env})")
     for tenant in registry.tenants:
-        kb = tenant.knowledge_base.namespace if tenant.knowledge_base else "none"
-        chain = " -> ".join(f"{c.provider}/{c.model}" for c in tenant.llm_candidates)
-        logger.info(f"Tenant {tenant.id}: {chain}, origins={tenant.origins}, knowledge_base={kb}")
-    if not settings.admin_token:
-        logger.warning("ADMIN_TOKEN is not set: knowledge-base upload, delete and crawl endpoints are open")
-    if settings.pinecone_api_key:
-        logger.info(f"Knowledge base: Pinecone index={settings.pinecone_index}, GCS bucket={settings.gcs_bucket}")
-    else:
-        logger.info("Knowledge base: disabled (no PINECONE_API_KEY), answering from system prompts only")
+        chain = " -> ".join(c.model for c in tenant.llm_candidates)
+        logger.info(f"Tenant {tenant.id}: {chain}, origins={tenant.origins}")
     yield
     logger.info(f"Shutting down {settings.app_name}")
 
@@ -65,15 +58,13 @@ def create_app(registry: Optional[TenantRegistry] = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=registry.origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
         expose_headers=["*"],
     )
 
     app.include_router(health.router)
     app.include_router(chat.router)
-    app.include_router(rag.router)
-    app.include_router(rag.status_router)
     app.include_router(widget.router)
     return app
 

@@ -3,7 +3,6 @@
 import textwrap
 
 import pytest
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from app.config import get_settings
 from app.middleware import rate_limit as rl
@@ -17,6 +16,7 @@ from app.tenants import (
     normalize_origin,
 )
 from tests.conftest import chat_payload
+from tests.fakes import FakeClient
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +37,7 @@ class TestLoadTenantsFile:
 
     def test_api_keys_come_from_environment(self, two_tenant_registry):
         assert two_tenant_registry.by_id("studio").llm.api_key == "sk-studio"
-        assert two_tenant_registry.by_id("consultancy").llm.api_key == "AIza-consultancy"
+        assert two_tenant_registry.by_id("consultancy").llm.api_key == "sk-ant-consultancy"
 
     def test_api_key_is_not_serialised(self, two_tenant_registry):
         dumped = two_tenant_registry.by_id("studio").model_dump()
@@ -48,13 +48,26 @@ class TestLoadTenantsFile:
         assert "https://studio.example" in two_tenant_registry.origins
         assert two_tenant_registry.by_origin("HTTPS://Studio.Example/") is two_tenant_registry.by_id("studio")
 
-    def test_storage_prefix_defaults_to_tenant_folder(self, two_tenant_registry):
-        kb = two_tenant_registry.by_id("studio").knowledge_base
-        assert kb.namespace == "studio-ns"
-        assert kb.storage_prefix == f"{get_settings().gcs_prefix}/studio"
+    def test_model_settings_per_tenant_with_deployment_defaults(self, two_tenant_registry):
+        studio = two_tenant_registry.by_id("studio").llm
+        consultancy = two_tenant_registry.by_id("consultancy").llm
+        assert studio.model == "claude-haiku-5-5"
+        assert studio.effort == get_settings().anthropic_effort
+        assert studio.max_tokens == get_settings().max_tokens
+        assert (consultancy.model, consultancy.effort, consultancy.max_tokens) == ("claude-sonnet-5-5", "medium", 2048)
 
-    def test_tenant_without_knowledge_base(self, two_tenant_registry):
-        assert two_tenant_registry.by_id("consultancy").knowledge_base is None
+    def test_model_defaults_to_the_deployment_setting(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("K", "x")
+        monkeypatch.setattr(get_settings(), "anthropic_model", "model-from-settings")
+        path = tmp_path / "t.yaml"
+        path.write_text("tenants:\n  a: {origins: [https://a.example], llm: {api_key_env: K}}\n", encoding="utf-8")
+        assert load_tenants_file(path).by_id("a").llm.model == "model-from-settings"
+
+    def test_api_key_env_defaults_to_anthropic_api_key(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-default")
+        path = tmp_path / "t.yaml"
+        path.write_text("tenants:\n  a: {origins: [https://a.example]}\n", encoding="utf-8")
+        assert load_tenants_file(path).by_id("a").llm.api_key == "sk-ant-default"
 
     def test_empty_key_variable_fails_loudly(self, tenants_file, monkeypatch):
         monkeypatch.setenv("CONSULTANCY_KEY", "")
@@ -72,8 +85,8 @@ class TestLoadTenantsFile:
             textwrap.dedent(
                 """
                 tenants:
-                  a: {origins: [https://same.example], llm: {provider: openai, model: m, api_key_env: K}}
-                  b: {origins: [https://same.example], llm: {provider: openai, model: m, api_key_env: K}}
+                  a: {origins: [https://same.example], llm: {model: m, api_key_env: K}}
+                  b: {origins: [https://same.example], llm: {model: m, api_key_env: K}}
                 """
             ),
             encoding="utf-8",
@@ -85,21 +98,38 @@ class TestLoadTenantsFile:
         monkeypatch.setenv("K", "x")
         path = tmp_path / "t.yaml"
         path.write_text(
-            "default: ghost\ntenants:\n  a: {origins: [https://a.example], llm: {provider: openai, model: m, api_key_env: K}}\n",
+            "default: ghost\ntenants:\n  a: {origins: [https://a.example], llm: {model: m, api_key_env: K}}\n",
             encoding="utf-8",
         )
         with pytest.raises(ValueError, match="ghost"):
             load_tenants_file(path)
 
-    def test_invalid_provider_reported_with_tenant_id(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("provider", ["openai", "gemini", "pigeon"])
+    def test_only_anthropic_is_a_valid_provider(self, tmp_path, monkeypatch, provider):
         monkeypatch.setenv("K", "x")
         path = tmp_path / "t.yaml"
         path.write_text(
-            "tenants:\n  weird: {origins: [https://a.example], llm: {provider: pigeon, model: m, api_key_env: K}}\n",
+            f"tenants:\n  weird: {{origins: [https://a.example], llm: {{provider: {provider}, model: m, api_key_env: K}}}}\n",
             encoding="utf-8",
         )
         with pytest.raises(ValueError, match="'weird' is invalid"):
             load_tenants_file(path)
+
+    def test_bad_effort_reported_with_tenant_id(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("K", "x")
+        path = tmp_path / "t.yaml"
+        path.write_text(
+            "tenants:\n  a: {origins: [https://a.example], llm: {effort: turbo, api_key_env: K}}\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="'a' is invalid"):
+            load_tenants_file(path)
+
+    def test_placeholder_tenants_file_loads(self, monkeypatch):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+        registry = load_tenants_file("deployments/tenants.yaml")
+        assert registry.ids == ["placeholder"]
+        assert registry.default.llm.model == get_settings().anthropic_model
 
 
 class TestImplicitRegistry:
@@ -107,16 +137,15 @@ class TestImplicitRegistry:
         registry = implicit_registry()
         tenant = registry.default
         assert registry.ids == [DEFAULT_TENANT_ID]
-        assert tenant.llm.provider == "openai"
+        assert tenant.llm.provider == "anthropic"
+        assert tenant.llm.model == get_settings().anthropic_model
         assert tenant.llm.api_key == "test-key"
         assert tenant.origins == ["https://example.com", "http://localhost:5173"]
-        assert tenant.knowledge_base.namespace == "__default__"
-        assert tenant.knowledge_base.storage_prefix == get_settings().gcs_prefix
 
     def test_prompt_falls_back_to_defaults(self):
-        tenant = Tenant(id="x", name="x", llm={"provider": "openai", "model": "m"}, prompts={"en": "only en"})
+        tenant = Tenant(id="x", name="x", llm={"model": "m"}, prompts={"en": "only en"})
         assert tenant.prompt("zh") == "only en"
-        bare = Tenant(id="y", name="y", llm={"provider": "openai", "model": "m"})
+        bare = Tenant(id="y", name="y", llm={"model": "m"})
         assert "assistant" in bare.prompt("en").lower()
         assert "助手" in bare.prompt("zh")
 
@@ -136,12 +165,12 @@ def per_tenant_llm(monkeypatch):
     """A canned model per tenant, so replies reveal which tenant answered."""
     models = {}
 
-    def fake_get_llm(tenant, candidate=0):
+    def fake_get_client(tenant, candidate=0):
         if tenant.id not in models:
-            models[tenant.id] = FakeListChatModel(responses=[f"reply from {tenant.id}"] * 10)
+            models[tenant.id] = FakeClient(f"reply from {tenant.id}")
         return models[tenant.id]
 
-    monkeypatch.setattr(llm_service, "get_llm", fake_get_llm)
+    monkeypatch.setattr(llm_service, "get_client", fake_get_client)
     return models
 
 
@@ -149,7 +178,7 @@ class TestResolution:
     def test_health_lists_tenants(self, two_tenant_client):
         body = two_tenant_client.get("/health").json()
         assert set(body["tenants"]) == {"studio", "consultancy"}
-        assert body["provider"] == "openai"
+        assert body["model"] == get_settings().anthropic_model
 
     def test_origin_selects_tenant(self, two_tenant_client, per_tenant_llm):
         r = two_tenant_client.post("/chat", json=chat_payload("hi"), headers={"Origin": "https://consultancy.example"})
@@ -180,8 +209,8 @@ class TestResolution:
     def test_each_tenant_gets_its_own_prompt(self, two_tenant_client, per_tenant_llm, monkeypatch):
         seen = {}
 
-        async def capture(messages, locale, tenant, context_chunks=None):
-            seen[tenant.id] = llm_service.build_system_prompt(tenant, locale, context_chunks)
+        async def capture(messages, locale, tenant):
+            seen[tenant.id] = llm_service.build_system_prompt(tenant, locale)
             return "ok"
 
         from app.routes import chat as chat_routes
@@ -226,38 +255,11 @@ class TestPerTenantLimits:
         assert two_tenant_client.post("/chat", json=chat_payload("x" * 41), headers=consultancy).status_code == 200
 
 
-class TestKnowledgeBaseRouting:
-    def test_retrieval_uses_tenant_namespace(self, two_tenant_client, per_tenant_llm, monkeypatch):
-        monkeypatch.setattr(get_settings(), "pinecone_api_key", "pc-test")
-        calls = []
-
-        async def fake_query(**kwargs):
-            calls.append(kwargs["namespace"])
-            return []
-
-        from app.routes import chat as chat_routes
-
-        monkeypatch.setattr(chat_routes.vector_store_service, "query_vectors", fake_query)
+class TestModelRouting:
+    def test_each_tenant_calls_its_own_model_settings(self, two_tenant_client, per_tenant_llm):
         two_tenant_client.post("/chat", json=chat_payload("hi"), headers={"Origin": "https://studio.example"})
         two_tenant_client.post("/chat", json=chat_payload("hi"), headers={"Origin": "https://consultancy.example"})
-        # consultancy has no knowledge base, so only studio queried
-        assert calls == ["studio-ns"]
-
-    def test_document_endpoints_require_a_knowledge_base(self, two_tenant_client):
-        r = two_tenant_client.get("/rag/documents", params={"site": "consultancy"})
-        assert r.status_code == 400
-        assert "no knowledge base" in r.json()["detail"]
-
-    def test_document_list_scoped_to_tenant(self, two_tenant_client, monkeypatch):
-        from app.routes import rag as rag_routes
-
-        seen = {}
-
-        async def fake_list(prefix=None):
-            seen["prefix"] = prefix
-            return []
-
-        monkeypatch.setattr(rag_routes.storage_service, "list_documents", fake_list)
-        r = two_tenant_client.get("/rag/documents", params={"site": "studio"})
-        assert r.status_code == 200
-        assert seen["prefix"] == f"{get_settings().gcs_prefix}/studio"
+        studio, consultancy = per_tenant_llm["studio"].calls[0], per_tenant_llm["consultancy"].calls[0]
+        assert (studio["model"], studio["max_tokens"]) == ("claude-haiku-5-5", get_settings().max_tokens)
+        assert (consultancy["model"], consultancy["max_tokens"]) == ("claude-sonnet-5-5", 2048)
+        assert consultancy["output_config"] == {"effort": "medium"}

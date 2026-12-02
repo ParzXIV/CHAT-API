@@ -3,7 +3,7 @@ Shared test fixtures.
 
 The application reads its configuration once at import time, so the
 environment is pinned here before anything from `app` is imported. No
-test talks to a real LLM, vector store or cloud service.
+test talks to the real Anthropic API or any other service.
 """
 
 import os
@@ -14,9 +14,7 @@ import textwrap
 os.environ.update(
     {
         "TENANTS_FILE": "",
-        "LLM_PROVIDER": "openai",
-        "OPENAI_API_KEY": "test-key",
-        "PINECONE_API_KEY": "",
+        "ANTHROPIC_API_KEY": "test-key",
         "CORS_ORIGINS": "https://example.com,http://localhost:5173",
         "RATE_LIMIT_REQUESTS": "1000",
         "RATE_LIMIT_WINDOW": "60",
@@ -31,11 +29,11 @@ os.environ.update(
 import pytest
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from app.main import app, create_app
 from app.services import llm_service
 from app.tenants import load_tenants_file
+from tests.fakes import FakeClient
 
 
 @pytest.fixture(autouse=True)
@@ -61,15 +59,16 @@ def clear_llm_cache():
 @pytest.fixture
 def fake_llm(monkeypatch):
     """
-    Replace the LLM factory with a canned model.
+    Replace the Anthropic client factory with a canned client.
 
-    Returns a function so tests can choose the reply text.
+    Returns a function so tests can choose the reply text (and other
+    FakeClient options); the function returns the client for inspection.
     """
 
-    def _install(reply: str = "Hello from the assistant."):
-        model = FakeListChatModel(responses=[reply])
-        monkeypatch.setattr(llm_service, "get_llm", lambda tenant=None, candidate=0: model)
-        return model
+    def _install(reply: str = "Hello from the assistant.", **options):
+        client = FakeClient(reply, **options)
+        monkeypatch.setattr(llm_service, "get_client", lambda tenant=None, candidate=0: client)
+        return client
 
     return _install
 
@@ -98,14 +97,11 @@ TWO_TENANTS_YAML = textwrap.dedent(
           - https://studio.example
           - http://localhost:5173
         llm:
-          provider: openai
-          model: gpt-4o-mini
+          model: claude-haiku-5-5
           api_key_env: STUDIO_KEY
         prompts:
           en: You are the Studio assistant.
           zh: 您是工作室助手。
-        knowledge_base:
-          namespace: studio-ns
         limits:
           rate_limit_requests: 2
           max_input_length: 40
@@ -114,8 +110,9 @@ TWO_TENANTS_YAML = textwrap.dedent(
         origins:
           - https://consultancy.example
         llm:
-          provider: gemini
-          model: gemini-3.1-flash-lite
+          model: claude-sonnet-5-5
+          effort: medium
+          max_tokens: 2048
           api_key_env: CONSULTANCY_KEY
         prompts:
           en: You are the Consultancy assistant.
@@ -127,7 +124,7 @@ TWO_TENANTS_YAML = textwrap.dedent(
 def tenants_file(tmp_path, monkeypatch):
     """A two-tenant YAML file with its API keys present in the environment."""
     monkeypatch.setenv("STUDIO_KEY", "sk-studio")
-    monkeypatch.setenv("CONSULTANCY_KEY", "AIza-consultancy")
+    monkeypatch.setenv("CONSULTANCY_KEY", "sk-ant-consultancy")
     path = tmp_path / "tenants.yaml"
     path.write_text(TWO_TENANTS_YAML, encoding="utf-8")
     return path

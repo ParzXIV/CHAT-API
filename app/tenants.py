@@ -1,8 +1,7 @@
 """
 Tenants: the websites served by one deployment.
 
-A tenant owns its prompts, model, allowed origins and (optionally) a
-knowledge-base namespace. Tenants come from the YAML file named by
+A tenant owns its prompts, model and allowed origins. Tenants come from the YAML file named by
 TENANTS_FILE; without that file a single implicit tenant is built from the
 plain environment variables, so a one-site deployment needs no extra config.
 
@@ -28,21 +27,27 @@ from app.prompts.system_prompts import DEFAULT_PROMPT_EN, DEFAULT_PROMPT_ZH, loa
 logger = logging.getLogger(__name__)
 
 DEFAULT_TENANT_ID = "default"
-DEFAULT_NAMESPACE = "__default__"
+DEFAULT_API_KEY_ENV = "ANTHROPIC_API_KEY"
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class LlmConfig(BaseModel):
-    provider: Literal["openai", "anthropic", "gemini"]
-    model: str
-    api_key_env: str = ""
+    """
+    One Claude model a tenant may use.
+
+    `model`, `max_tokens` and `effort` fall back to the deployment settings
+    (ANTHROPIC_MODEL, MAX_TOKENS, ANTHROPIC_EFFORT) when a tenant leaves them
+    out. Claude Haiku 5.5 rejects non-default sampling parameters, so there is
+    deliberately no temperature.
+    """
+
+    provider: Literal["anthropic"] = "anthropic"
+    model: str = ""
+    api_key_env: str = DEFAULT_API_KEY_ENV
     api_key: str = Field("", exclude=True, repr=False)
-    max_tokens: int = 512
-    temperature: float = 0.7
-
-
-class KnowledgeBaseConfig(BaseModel):
-    namespace: str = DEFAULT_NAMESPACE
-    storage_prefix: Optional[str] = None
+    max_tokens: int = 0
+    effort: Optional[Effort] = None
 
 
 class LimitsConfig(BaseModel):
@@ -54,10 +59,9 @@ class Tenant(BaseModel):
     id: str
     name: str
     origins: list[str] = Field(default_factory=list)
-    llm: LlmConfig
+    llm: LlmConfig = Field(default_factory=LlmConfig)
     fallbacks: list[LlmConfig] = Field(default_factory=list)
     prompts: dict[str, str] = Field(default_factory=dict)
-    knowledge_base: Optional[KnowledgeBaseConfig] = None
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
 
     @property
@@ -186,9 +190,14 @@ def get_registry(request: Request) -> TenantRegistry:
 # ---------------------------------------------------------------------------
 
 
+def _apply_defaults(llm: LlmConfig, settings: Settings) -> None:
+    """Fill what a tenant left out from the deployment settings."""
+    llm.model = llm.model or settings.anthropic_model
+    llm.max_tokens = llm.max_tokens or settings.max_tokens
+    llm.effort = llm.effort or settings.anthropic_effort
+
+
 def _resolve_api_key(tenant_id: str, llm: LlmConfig) -> None:
-    if not llm.api_key_env:
-        raise ValueError(f"Tenant {tenant_id!r}: llm.api_key_env is required")
     key = os.environ.get(llm.api_key_env, "").strip()
     if not key:
         raise ValueError(
@@ -221,9 +230,8 @@ def load_tenants_file(path: str | Path, settings: Optional[Settings] = None) -> 
         except Exception as e:  # pydantic ValidationError or ValueError
             raise ValueError(f"{path}: tenant {tenant_id!r} is invalid: {e}") from e
         for candidate in tenant.llm_candidates:
+            _apply_defaults(candidate, settings)
             _resolve_api_key(tenant.id, candidate)
-        if tenant.knowledge_base and tenant.knowledge_base.storage_prefix is None:
-            tenant.knowledge_base.storage_prefix = f"{settings.gcs_prefix}/{tenant.id}"
         tenants.append(tenant)
 
     default_id = raw.get("default") or tenants[0].id
@@ -235,31 +243,14 @@ def load_tenants_file(path: str | Path, settings: Optional[Settings] = None) -> 
 def implicit_registry(settings: Optional[Settings] = None) -> TenantRegistry:
     """One tenant assembled from the plain environment variables."""
     settings = settings or get_settings()
-    provider = settings.llm_provider
-    model, key = {
-        "openai": (settings.openai_model, settings.openai_api_key),
-        "anthropic": (settings.anthropic_model, settings.anthropic_api_key),
-        "gemini": (settings.gemini_model, settings.gemini_api_key),
-    }[provider]
-
+    llm = LlmConfig(api_key=settings.anthropic_api_key)
+    _apply_defaults(llm, settings)
     tenant = Tenant(
         id=DEFAULT_TENANT_ID,
         name=settings.app_name,
         origins=settings.cors_origins_list,
-        llm=LlmConfig(
-            provider=provider,
-            model=model,
-            api_key_env=f"{provider.upper()}_API_KEY",
-            api_key=key,
-            max_tokens=settings.max_tokens,
-            temperature=settings.temperature,
-        ),
+        llm=llm,
         prompts=dict(load_prompts()),
-        # Legacy layout: shared namespace and bare prefix, gated at request
-        # time on PINECONE_API_KEY so a missing key simply disables retrieval.
-        knowledge_base=KnowledgeBaseConfig(
-            namespace=DEFAULT_NAMESPACE, storage_prefix=settings.gcs_prefix
-        ),
     )
     return TenantRegistry([tenant], DEFAULT_TENANT_ID)
 

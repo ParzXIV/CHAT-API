@@ -4,6 +4,7 @@ import pytest
 
 from app.config import get_settings
 from app.routes import chat as chat_routes
+from app.services import llm_service
 from tests.conftest import chat_payload
 
 
@@ -28,12 +29,12 @@ async def read_sse(response):
 
 
 class TestHealth:
-    def test_health_reports_provider_and_tenants(self, client):
+    def test_health_reports_model_and_tenants(self, client):
         r = client.get("/health")
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "healthy"
-        assert body["provider"] == "openai"
+        assert body["model"] == get_settings().anthropic_model
         assert body["tenants"] == ["default"]
 
     def test_root_lists_docs(self, client):
@@ -59,37 +60,28 @@ class TestStreaming:
         def boom(tenant=None, candidate=0):
             raise RuntimeError("provider exploded")
 
-        monkeypatch.setattr(llm_service, "get_llm", boom)
+        monkeypatch.setattr(llm_service, "get_client", boom)
 
         async with async_client.stream("POST", "/chat/stream", json=chat_payload("hello")) as r:
             events = await read_sse(r)
 
         assert events == [("error", "provider exploded")]
 
-    async def test_rag_is_skipped_without_pinecone_key(self, async_client, fake_llm, monkeypatch):
-        fake_llm("ok")
-        called = {"n": 0}
-
-        async def should_not_run(**kwargs):
-            called["n"] += 1
-            return []
-
-        monkeypatch.setattr(chat_routes.vector_store_service, "query_vectors", should_not_run)
-        async with async_client.stream("POST", "/chat/stream", json=chat_payload("hello")) as r:
-            await read_sse(r)
-        assert called["n"] == 0
-
-    async def test_rag_failure_does_not_break_chat(self, async_client, fake_llm, monkeypatch):
-        fake_llm("still fine")
-        monkeypatch.setattr(get_settings(), "pinecone_api_key", "pc-test")
-
-        async def exploding_query(**kwargs):
-            raise ConnectionError("pinecone down")
-
-        monkeypatch.setattr(chat_routes.vector_store_service, "query_vectors", exploding_query)
+    async def test_refusal_reaches_the_visitor_as_text(self, async_client, fake_llm):
+        fake_llm("", stop_reason="refusal")
         async with async_client.stream("POST", "/chat/stream", json=chat_payload("hello")) as r:
             events = await read_sse(r)
-        assert "".join(d for e, d in events if e == "token") == "still fine"
+        assert "".join(d for e, d in events if e == "token") == llm_service.REFUSAL_REPLY
+        assert events[-1][0] == "done"
+
+    async def test_widget_greeting_as_first_message_is_accepted(self, async_client, fake_llm):
+        client = fake_llm("ok")
+        payload = chat_payload("Hi! How can I help?", "opening hours?")
+        payload["messages"][0]["role"] = "assistant"
+        payload["messages"][1]["role"] = "user"
+        async with async_client.stream("POST", "/chat/stream", json=payload) as r:
+            await read_sse(r)
+        assert client.calls[0]["messages"] == [{"role": "user", "content": "opening hours?"}]
 
 
 class TestNonStreaming:
@@ -98,6 +90,40 @@ class TestNonStreaming:
         r = client.post("/chat", json=chat_payload("hello"))
         assert r.status_code == 200
         assert r.json() == {"reply": "A complete answer.", "session_id": "test-session"}
+
+
+class TestNoVectorStore:
+    """The RAG/Pinecone path is gone: the app answers from the system prompt alone."""
+
+    @pytest.mark.parametrize("method,path", [
+        ("get", "/rag/status"),
+        ("get", "/rag/documents"),
+        ("post", "/chat/rag"),
+        ("post", "/chat/rag/stream"),
+        ("get", "/admin"),
+    ])
+    def test_rag_routes_do_not_exist(self, client, method, path):
+        assert getattr(client, method)(path).status_code in (404, 405)
+
+    def test_chat_works_without_any_vector_store_settings(self, client, fake_llm, monkeypatch):
+        for name in ("PINECONE_API_KEY", "GCS_BUCKET"):
+            monkeypatch.delenv(name, raising=False)
+        fake_llm("fine")
+        assert client.post("/chat", json=chat_payload("hello")).json()["reply"] == "fine"
+
+    def test_app_imports_no_vector_store_or_langchain_modules(self):
+        import subprocess
+        import sys
+
+        code = (
+            "import sys, app.main; "
+            "bad = sorted(m for m in sys.modules if m.split('.')[0] in "
+            "('pinecone', 'langchain', 'langchain_core', 'langchain_openai', 'langchain_anthropic', "
+            "'langchain_google_genai', 'google.cloud', 'tiktoken', 'pypdf')); "
+            "print(bad); sys.exit(1 if bad else 0)"
+        )
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**__import__("os").environ, "TENANTS_FILE": ""})
+        assert done.returncode == 0, done.stdout + done.stderr
 
 
 class TestValidation:
@@ -112,6 +138,14 @@ class TestValidation:
         r = client.post("/chat", json=chat_payload(*["m"] * 21))
         assert r.status_code == 400
         assert "conversation too long" in r.json()["detail"].lower()
+
+    def test_conversation_without_a_user_message_rejected(self, client, fake_llm):
+        fake_llm()
+        payload = chat_payload("x")
+        payload["messages"][0]["role"] = "assistant"
+        r = client.post("/chat", json=payload)
+        assert r.status_code == 400
+        assert "user message" in r.json()["detail"].lower()
 
     def test_invalid_locale_rejected(self, client):
         r = client.post("/chat", json=chat_payload("hi", locale="fr"))

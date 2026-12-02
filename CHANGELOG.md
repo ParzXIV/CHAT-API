@@ -3,6 +3,28 @@
 All notable changes to this project. Dates are release dates on the
 production service.
 
+## Unreleased — BoWin Phase 1
+
+### Changed
+- The LLM is called through the official `anthropic` SDK. Model, effort and
+  token limit come from config (`ANTHROPIC_MODEL`, default `claude-haiku-5-5`;
+  `ANTHROPIC_EFFORT`, default `low`; `MAX_TOKENS`, default 1024) and per tenant.
+- No `temperature` is sent: Claude Haiku 5.5 rejects non-default sampling
+  parameters. `thinking` is left at its adaptive default and `effort` is set
+  explicitly, because thinking tokens count toward `max_tokens`.
+- Model refusals and replies that run out of tokens before any text now show a
+  friendly message instead of an empty answer.
+- Chat requests need at least one user message.
+- `deployments/tenants.yaml` is a single placeholder tenant until Phase 2.
+
+### Removed
+- OpenAI and Gemini providers and LangChain.
+- The Pinecone knowledge base: `/rag/*`, `/chat/rag*`, the knowledge console
+  at `/admin`, document upload/storage/chunking, and the `PINECONE_*`, `GCS_*`,
+  `RAG_*`, `ADMIN_TOKEN`, `TEMPERATURE` settings. The site crawler service is
+  kept for Phase 8.
+- The A.H. Studio and OrcTech tenants.
+
 ## 1.5.0 — 2026-09-06
 
 ### Added

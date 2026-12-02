@@ -13,11 +13,11 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health", response_model=HealthResponse)
 async def health_check(registry: TenantRegistry = Depends(get_registry)) -> HealthResponse:
-    """Service status, default provider and configured tenants."""
+    """Service status, default model and configured tenants."""
     return HealthResponse(
         status="healthy",
         version="1.0.0",
-        provider=registry.default.llm.provider,
+        model=registry.default.llm.model,
         tenants=registry.ids,
     )
 

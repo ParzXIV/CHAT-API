@@ -27,7 +27,8 @@ class TestWidgetScript:
 
         gz = client.get("/widget.js", headers={"Accept-Encoding": "gzip"})
         assert gz.headers["content-encoding"] == "gzip"
-        assert gz.headers["vary"] == "Accept-Encoding"
+        # CORS middleware may append Origin to Vary; compression must still be listed.
+        assert "Accept-Encoding" in [v.strip() for v in gz.headers["vary"].split(",")]
         assert int(gz.headers["content-length"]) < 10_000
         assert gz.text == raw.text  # the client transparently decompresses
 
@@ -50,30 +51,30 @@ class TestSameHostOrigin:
 
     def test_same_host_origin_uses_default_tenant(self, two_tenant_client, monkeypatch):
         from app.services import llm_service
-        from langchain_core.language_models.fake_chat_models import FakeListChatModel
+        from tests.fakes import FakeClient
 
         seen = []
 
         def fake(tenant, candidate=0):
             seen.append(tenant.id)
-            return FakeListChatModel(responses=["ok"])
+            return FakeClient("ok")
 
-        monkeypatch.setattr(llm_service, "get_llm", fake)
+        monkeypatch.setattr(llm_service, "get_client", fake)
         r = two_tenant_client.post("/chat", json=chat_payload("hi"), headers={"Origin": "http://testserver"})
         assert r.status_code == 200
         assert seen == ["studio"]
 
     def test_same_host_origin_with_explicit_site(self, two_tenant_client, monkeypatch):
         from app.services import llm_service
-        from langchain_core.language_models.fake_chat_models import FakeListChatModel
+        from tests.fakes import FakeClient
 
         seen = []
 
         def fake(tenant, candidate=0):
             seen.append(tenant.id)
-            return FakeListChatModel(responses=["ok"])
+            return FakeClient("ok")
 
-        monkeypatch.setattr(llm_service, "get_llm", fake)
+        monkeypatch.setattr(llm_service, "get_client", fake)
         r = two_tenant_client.post(
             "/chat", json=chat_payload("hi", site="consultancy"), headers={"Origin": "http://testserver"}
         )

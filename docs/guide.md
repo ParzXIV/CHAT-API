@@ -1,3 +1,9 @@
+> **Out of date (BoWin Phase 1).** This document still describes the upstream
+> project. The Gemini/OpenAI providers, LangChain, the Pinecone knowledge base,
+> `/rag/*` and the knowledge console have been removed; the app now calls Claude
+> through the `anthropic` SDK. See `CLAUDE.md`, `BUILD_PLAN.md`, `.env.example`
+> and `deployments/README.md` for the current setup. This file is rewritten in a later phase.
+
 # Operator's Guide
 
 Everything you need to configure, integrate, run and deploy CHAT-API. The
