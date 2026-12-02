@@ -9,9 +9,10 @@ htmlcov/
 venv/
 .venv/
 
-# Local secrets
+# Local secrets (the template .env.example is tracked)
 .env
-.env.local
+.env.*
+!.env.example
 
 # IDE
 .vscode/
