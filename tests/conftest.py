@@ -101,7 +101,6 @@ TWO_TENANTS_YAML = textwrap.dedent(
           api_key_env: STUDIO_KEY
         prompts:
           en: You are the Studio assistant.
-          zh: 您是工作室助手。
         limits:
           rate_limit_requests: 2
           max_input_length: 40

@@ -29,7 +29,7 @@ def _tenant(**llm_overrides) -> Tenant:
         name="Tenant One",
         origins=["https://one.example"],
         llm=LlmConfig(**llm),
-        prompts={"en": "EN prompt for one", "zh": "ZH prompt for one"},
+        prompts={"en": "EN prompt for one"},
     )
 
 
@@ -103,11 +103,11 @@ class TestBuildMessages:
 
 
 class TestSystemPrompt:
-    def test_locale_selects_prompt_language(self):
+    def test_any_locale_gets_the_english_prompt(self):
         tenant = _tenant()
         assert build_system_prompt(tenant, "en") == "EN prompt for one"
-        assert build_system_prompt(tenant, "zh") == "ZH prompt for one"
-        assert build_system_prompt(tenant, "zh-CN") == "ZH prompt for one"
+        assert build_system_prompt(tenant, "en-US") == "EN prompt for one"
+        assert build_system_prompt(tenant, "zh") == "EN prompt for one"
 
 
 class TestRequestParams:

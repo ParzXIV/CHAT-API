@@ -4,7 +4,7 @@ System prompts for the chat assistant.
 Resolution order:
 1. SYSTEM_PROMPT_FILE: path to a JSON file shaped {"en": "...", "<lang>": "..."}
 2. SYSTEM_PROMPT_EN / SYSTEM_PROMPT_<LANG> environment variables
-3. The generic English default below, and the defaults of other languages in app/locales.py
+3. The generic English default below (other languages' defaults: app/locales.py)
 
 Per-site prompts live in deployment configs (see deployments/), not here.
 """

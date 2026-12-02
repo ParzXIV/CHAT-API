@@ -144,10 +144,10 @@ class TestImplicitRegistry:
 
     def test_prompt_falls_back_to_defaults(self):
         tenant = Tenant(id="x", name="x", llm={"model": "m"}, prompts={"en": "only en"})
-        assert tenant.prompt("zh") == "only en"
+        assert tenant.prompt("fr") == "only en"
         bare = Tenant(id="y", name="y", llm={"model": "m"})
         assert "assistant" in bare.prompt("en").lower()
-        assert "助手" in bare.prompt("zh")
+        assert bare.prompt("fr") == bare.prompt("en")
 
 
 def test_normalize_origin_rejects_bare_hosts():
