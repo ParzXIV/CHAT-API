@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from app import locales
-from app.locales import DEFAULT_LOCALE, DEFAULT_PROMPT_ZH, DEFAULT_PROMPTS, SUPPORTED_LOCALES, resolve_locale
+from app import languages
+from app.languages import DEFAULT_LOCALE, DEFAULT_PROMPT_ZH, DEFAULT_PROMPTS, SUPPORTED_LOCALES, resolve_locale
 from app.routes import widget as widget_routes
 from app.tenants import LlmConfig, Tenant
 from tests.conftest import chat_payload
@@ -16,7 +16,7 @@ CJK = re.compile("[　-〿一-鿿＀-￯]")
 APP = Path(__file__).resolve().parent.parent / "app"
 
 # The only files in app/ allowed to contain Chinese text.
-LANGUAGE_FILES = {"app/locales.py", "app/widget/locales/zh.js"}
+LANGUAGE_FILES = {"app/languages.py", "app/widget/languages/zh.js"}
 
 
 class TestSeparation:
@@ -31,8 +31,8 @@ class TestSeparation:
         for code in SUPPORTED_LOCALES:
             if code == DEFAULT_LOCALE:
                 continue
-            assert code in DEFAULT_PROMPTS, f"no default prompt for {code} in app/locales.py"
-            assert (APP / "widget" / "locales" / f"{code}.js").exists(), f"no widget file for {code}"
+            assert code in DEFAULT_PROMPTS, f"no default prompt for {code} in app/languages.py"
+            assert (APP / "widget" / "languages" / f"{code}.js").exists(), f"no widget file for {code}"
 
 
 class TestResolveLocale:
@@ -72,7 +72,7 @@ class TestApi:
 
     def test_schema_follows_the_supported_list(self, client, fake_llm, monkeypatch):
         fake_llm("ok")
-        monkeypatch.setattr(locales, "SUPPORTED_LOCALES", ("en",))
+        monkeypatch.setattr(languages, "SUPPORTED_LOCALES", ("en",))
         import app.models.schemas as schemas
         monkeypatch.setattr(schemas, "SUPPORTED_LOCALES", ("en",))
         assert client.post("/chat", json=chat_payload("hi", locale="zh")).status_code == 422
@@ -90,7 +90,7 @@ class TestWidgetBundle:
     def test_without_language_files_the_widget_is_english_only(self, client, tmp_path, monkeypatch):
         copy = tmp_path / "widget"
         shutil.copytree(APP / "widget", copy)
-        for f in (copy / "locales").glob("*.js"):
+        for f in (copy / "languages").glob("*.js"):
             f.unlink()
         monkeypatch.setattr(widget_routes, "WIDGET_DIR", copy)
         widget_routes._asset.cache_clear()

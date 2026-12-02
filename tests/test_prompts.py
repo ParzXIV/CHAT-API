@@ -6,7 +6,7 @@ import pytest
 
 from app.config import Settings
 from app.prompts import system_prompts
-from app.locales import DEFAULT_PROMPT_ZH
+from app.languages import DEFAULT_PROMPT_ZH
 from app.prompts.system_prompts import DEFAULT_PROMPT_EN, get_system_prompt, load_prompts
 
 

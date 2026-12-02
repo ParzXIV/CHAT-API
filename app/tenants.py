@@ -22,7 +22,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from app.config import Settings, get_settings
-from app.locales import DEFAULT_PROMPTS, resolve_locale
+from app.languages import DEFAULT_PROMPTS, resolve_locale
 from app.prompts.system_prompts import DEFAULT_PROMPT_EN, load_prompts
 
 logger = logging.getLogger(__name__)
