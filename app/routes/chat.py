@@ -21,6 +21,10 @@ from app.tenants import Tenant, TenantRegistry, get_registry
 
 logger = logging.getLogger(__name__)
 
+# What a visitor sees when something fails on our side. The detail (which can
+# include upstream error text and request ids) goes to the log only.
+GENERIC_ERROR = "Sorry, something went wrong on our side. Please try again in a moment."
+
 router = APIRouter(prefix="/chat", tags=["chat"])
 
 
@@ -42,13 +46,14 @@ def validate_request(body: ChatRequest, tenant: Tenant, settings: Optional[Setti
     user_messages = [m for m in body.messages if m.role == "user"]
     if not user_messages:
         raise HTTPException(status_code=400, detail="At least one user message is required.")
-    if user_messages:
-        limit = tenant.max_input_length(settings)
-        if len(user_messages[-1].content) > limit:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Message too long. Maximum {limit} characters allowed.",
-            )
+    # Every visitor turn is checked, not only the newest: the whole history is
+    # sent to the model and billed on every request.
+    limit = tenant.max_input_length(settings)
+    if any(len(m.content) > limit for m in user_messages):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Message too long. Maximum {limit} characters allowed.",
+        )
 
 
 def truncate_messages(messages: list, max_context: Optional[int] = None) -> list:
@@ -93,7 +98,7 @@ def _sse_response(request: Request, tenant: Tenant, body: ChatRequest, messages:
 
         except Exception as e:
             logger.error(f"Stream error: session={body.session_id}\n{traceback.format_exc()}")
-            yield {"event": "error", "data": str(e)}
+            yield {"event": "error", "data": GENERIC_ERROR}
 
     return EventSourceResponse(event_generator())
 
@@ -123,4 +128,4 @@ async def chat(request: Request, body: ChatRequest, registry: TenantRegistry = D
 
     except Exception as e:
         logger.error(f"Chat error: session={body.session_id}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=GENERIC_ERROR)

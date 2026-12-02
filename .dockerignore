@@ -16,8 +16,7 @@ env/
 
 # Environment files (secrets)
 .env
-.env.local
-.env.*.local
+.env.*
 
 # Git
 .git/

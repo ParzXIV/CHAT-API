@@ -20,6 +20,11 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 COPY app/ ./app/
 COPY deployments/ ./deployments/
 
+# Run as an unprivileged user: a bug in the app must not mean root in the container.
+# The code and packages stay root-owned and read-only to this user.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser
+USER appuser
+
 # Cloud Run uses PORT environment variable
 ENV PORT=8080
 ENV HOST=0.0.0.0

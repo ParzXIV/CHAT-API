@@ -6,20 +6,33 @@ from pydantic import BaseModel, Field
 from typing import Literal, Optional
 
 
+# Hard ceilings on what a client may send. They bound cost and log abuse; the
+# per-tenant limits in routes/chat.py are tighter for visitor messages.
+MAX_MESSAGE_CHARS = 8000
+MAX_HISTORY_MESSAGES = 100
+
+
 class ChatMessage(BaseModel):
     """Individual chat message in conversation history."""
 
     role: Literal["user", "assistant", "system"]
-    content: str
+    content: str = Field(..., max_length=MAX_MESSAGE_CHARS)
 
 
 class ChatRequest(BaseModel):
     """Request body for chat endpoints."""
 
-    site: Optional[str] = Field(None, description="Tenant id; normally inferred from the Origin header")
-    session_id: str = Field(..., description="Unique session identifier from client")
-    messages: list[ChatMessage] = Field(..., description="Conversation history")
-    page_url: str = Field("", description="Current page URL for context")
+    site: Optional[str] = Field(
+        None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$",
+        description="Tenant id; normally inferred from the Origin header",
+    )
+    # Logged, so restricted to characters that cannot forge a log line.
+    session_id: str = Field(
+        ..., min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.:-]+$",
+        description="Unique session identifier from client",
+    )
+    messages: list[ChatMessage] = Field(..., max_length=MAX_HISTORY_MESSAGES, description="Conversation history")
+    page_url: str = Field("", max_length=2000, description="Current page URL for context")
     locale: Literal["en", "zh"] = Field("en", description="Response language preference")
 
 

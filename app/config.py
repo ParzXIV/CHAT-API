@@ -53,7 +53,7 @@ class Settings(BaseSettings):
     # Server Configuration
     app_env: str = "production"
     log_level: str = "INFO"
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"  # containers set HOST=0.0.0.0 explicitly
     port: int = 8080
 
     @property

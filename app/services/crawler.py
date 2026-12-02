@@ -22,7 +22,7 @@ from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "chat-api-crawler/1.0 (+https://github.com/UAACC/CHAT-API)"
+USER_AGENT = "bowin-chat-crawler/1.0"
 MAX_PAGES_HARD_CAP = 200
 MIN_WORDS = 40
 TRACKING_PARAMS = ("fbclid", "gclid", "msclkid", "ref", "mc_cid", "mc_eid")

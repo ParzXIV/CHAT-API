@@ -1,7 +1,7 @@
 [project]
 name = "chat-api"
 version = "1.0.0"
-description = "Drop-in AI assistant backend for websites: streaming chat, pluggable LLM providers, optional knowledge base."
+description = "Multi-client website chat assistant backend, answered by Claude."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

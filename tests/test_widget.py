@@ -84,3 +84,18 @@ class TestSameHostOrigin:
     def test_foreign_origin_still_rejected(self, two_tenant_client):
         r = two_tenant_client.post("/chat", json=chat_payload("hi"), headers={"Origin": "https://evil.example"})
         assert r.status_code == 403
+
+
+class TestWidgetInjectionGuards:
+    """The widget runs on other people's sites: nothing configurable may become markup."""
+
+    def test_accent_is_validated_as_a_hex_colour(self, client):
+        script = client.get("/widget.js").text
+        assert "[0-9a-f]{6}" in script and "DEFAULT_ACCENT" in script
+        # the raw attribute must not be used for the stylesheet any more
+        assert "accent: ds.accent" not in script
+
+    def test_no_dynamic_code_execution_in_widget(self, client):
+        script = client.get("/widget.js").text
+        for sink in ("eval(", "new Function", "document.write", "importScripts", "document.cookie"):
+            assert sink not in script

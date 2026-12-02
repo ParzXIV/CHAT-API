@@ -57,7 +57,7 @@ def create_app(registry: Optional[TenantRegistry] = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=registry.origins,
-        allow_credentials=True,
+        allow_credentials=False,  # the widget sends no cookies
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
         expose_headers=["*"],

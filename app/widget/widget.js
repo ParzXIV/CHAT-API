@@ -17,10 +17,14 @@
   var ds = script.dataset;
   var API = (ds.api || new URL(script.src, location.href).origin).replace(/\/+$/, '');
   var SITE = ds.site || '';
+  // The accent is written into a <style> block, so only a plain hex colour is
+  // accepted: anything else (e.g. "red;}</style><img onerror=...>") falls back
+  // to the default instead of being injected into the page.
+  var DEFAULT_ACCENT = '#2563eb';
   var cfg = {
     title: ds.title || 'Assistant',
     greeting: ds.greeting || '',
-    accent: ds.accent || '#2563eb',
+    accent: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(ds.accent || '') ? ds.accent : DEFAULT_ACCENT,
     theme: ds.theme || 'auto',
     position: ds.position === 'left' ? 'left' : 'right',
     locale: ds.locale === 'zh' ? 'zh' : 'en'

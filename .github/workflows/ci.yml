@@ -5,6 +5,10 @@ on:
     branches: [master, main]
   pull_request:
 
+# The workflow needs to read the code and nothing else.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Tests (Python ${{ matrix.python }})

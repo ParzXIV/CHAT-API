@@ -65,7 +65,9 @@ class TestStreaming:
         async with async_client.stream("POST", "/chat/stream", json=chat_payload("hello")) as r:
             events = await read_sse(r)
 
-        assert events == [("error", "provider exploded")]
+        # The visitor gets a generic message; the internal detail must not leak.
+        assert events == [("error", chat_routes.GENERIC_ERROR)]
+        assert "provider exploded" not in str(events)
 
     async def test_refusal_reaches_the_visitor_as_text(self, async_client, fake_llm):
         fake_llm("", stop_reason="refusal")
@@ -126,6 +128,57 @@ class TestNoVectorStore:
         assert done.returncode == 0, done.stdout + done.stderr
 
 
+class TestInputBounds:
+    """Everything a client sends is bounded, so no field can inflate cost or forge logs."""
+
+    def test_an_old_oversized_visitor_message_is_rejected_too(self, client, fake_llm):
+        fake_llm()
+        r = client.post("/chat", json=chat_payload("x" * 501, "ok", "short question"))
+        assert r.status_code == 400
+        assert "too long" in r.json()["detail"].lower()
+
+    def test_oversized_assistant_turn_rejected(self, client, fake_llm):
+        fake_llm()
+        r = client.post("/chat", json=chat_payload("hi", "a" * 8001, "and then?"))
+        assert r.status_code == 422
+
+    @pytest.mark.parametrize("session_id", ["line\nbreak", "x" * 101, "", "with space", "<script>"])
+    def test_bad_session_id_rejected(self, client, session_id):
+        payload = chat_payload("hi")
+        payload["session_id"] = session_id
+        assert client.post("/chat", json=payload).status_code == 422
+
+    def test_widget_style_session_id_accepted(self, client, fake_llm):
+        fake_llm()
+        payload = chat_payload("hi")
+        payload["session_id"] = "1764700000000-k3j9x2a"
+        assert client.post("/chat", json=payload).status_code == 200
+
+    @pytest.mark.parametrize("site", ["a b", "../x", "x" * 65, "t;rm"])
+    def test_bad_site_rejected(self, client, site):
+        assert client.post("/chat", json=chat_payload("hi", site=site)).status_code == 422
+
+    def test_page_url_is_bounded(self, client):
+        payload = chat_payload("hi")
+        payload["page_url"] = "https://example.com/?" + "q" * 2000
+        assert client.post("/chat", json=payload).status_code == 422
+
+    def test_history_length_is_bounded_before_processing(self, client):
+        assert client.post("/chat", json=chat_payload(*["m"] * 101)).status_code == 422
+
+
+class TestErrorsDoNotLeak:
+    def test_non_streaming_failure_is_generic(self, client, monkeypatch):
+        def boom(tenant=None, candidate=0):
+            raise RuntimeError("secret upstream detail req_123")
+
+        monkeypatch.setattr(llm_service, "get_client", boom)
+        r = client.post("/chat", json=chat_payload("hello"))
+        assert r.status_code == 500
+        assert r.json()["detail"] == chat_routes.GENERIC_ERROR
+        assert "secret upstream detail" not in r.text
+
+
 class TestValidation:
     def test_message_too_long(self, client, fake_llm):
         fake_llm()
@@ -179,6 +232,13 @@ class TestCors:
             },
         )
         assert r.headers.get("access-control-allow-origin") == "https://example.com"
+
+    def test_credentials_are_not_allowed(self, client):
+        r = client.options(
+            "/chat/stream",
+            headers={"Origin": "https://example.com", "Access-Control-Request-Method": "POST"},
+        )
+        assert "access-control-allow-credentials" not in r.headers
 
     def test_unknown_origin_gets_no_header(self, client):
         r = client.options(
