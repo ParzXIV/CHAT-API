@@ -18,7 +18,7 @@
   var API = (ds.api || new URL(script.src, location.href).origin).replace(/\/+$/, '');
   var SITE = ds.site || '';
   // Languages. English is built in; other languages are separate files in
-  // app/widget/languages/ that the server bundles in front of this script and that
+  // app/widget/locales/ that the server bundles in front of this script and that
   // register themselves on window.__chatWidgetLocales (see docs/i18n.md). With no
   // locale files the widget is English-only and shows no language button.
   var LOCALES = {

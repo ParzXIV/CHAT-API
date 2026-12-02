@@ -6,9 +6,9 @@ prompt below and an entry in SUPPORTED_LOCALES. Tenants can still supply their
 own prompt per language (`prompts: {en: ..., zh: ...}`) and the SYSTEM_PROMPT_<LANG>
 setting overrides the default.
 
-The widget side of each language is a file in app/widget/languages/ (see
+The widget side of each language is a file in app/widget/locales/ (see
 docs/i18n.md). To go English-only, empty SUPPORTED_LOCALES down to ("en",),
-delete DEFAULT_PROMPTS["zh"], and delete app/widget/languages/zh.js.
+delete DEFAULT_PROMPTS["zh"], and delete app/widget/locales/zh.js.
 """
 
 from typing import Optional

@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # Custom System Prompt (optional - overrides default)
     # Can be a string or path to a file
     system_prompt_en: Optional[str] = None
-    system_prompt_zh: Optional[str] = None  # one per extra language, see app/languages.py
+    system_prompt_zh: Optional[str] = None  # one per extra language, see app/locales.py
     system_prompt_file: Optional[str] = None  # Path to prompts JSON file
 
     # Generation Settings
