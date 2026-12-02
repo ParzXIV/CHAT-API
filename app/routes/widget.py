@@ -18,13 +18,13 @@ WIDGET_DIR = Path(__file__).resolve().parent.parent / "widget"
 def _source(name: str) -> bytes:
     """
     File content. widget.js is served as a bundle: every language file in
-    widget/locales/ (alphabetical) in front of the core script, in one response,
+    widget/languages/ (alphabetical) in front of the core script, in one response,
     so the whole widget still loads with a single <script> tag. No locale files
     means an English-only widget.
     """
     if name != "widget.js":
         return (WIDGET_DIR / name).read_bytes()
-    parts = sorted((WIDGET_DIR / "locales").glob("*.js")) + [WIDGET_DIR / "widget.js"]
+    parts = sorted((WIDGET_DIR / "languages").glob("*.js")) + [WIDGET_DIR / "widget.js"]
     return b"\n".join(part.read_bytes() for part in parts)
 
 

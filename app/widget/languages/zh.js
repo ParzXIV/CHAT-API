@@ -4,7 +4,7 @@
  * The server bundles every file in this folder in front of widget.js, so adding
  * a language is adding a file like this one, and removing the language is
  * deleting it. See docs/i18n.md. The server side of the language is in
- * app/locales.py.
+ * app/languages.py.
  */
 (function () {
   'use strict';
