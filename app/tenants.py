@@ -22,7 +22,8 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from app.config import Settings, get_settings
-from app.prompts.system_prompts import DEFAULT_PROMPT_EN, DEFAULT_PROMPT_ZH, load_prompts
+from app.locales import DEFAULT_PROMPTS, resolve_locale
+from app.prompts.system_prompts import DEFAULT_PROMPT_EN, load_prompts
 
 logger = logging.getLogger(__name__)
 
@@ -75,10 +76,17 @@ class Tenant(BaseModel):
         return [normalize_origin(o) for o in origins if o and o.strip()]
 
     def prompt(self, locale: str) -> str:
-        """System prompt for a locale, falling back to English, then defaults."""
-        if locale.startswith("zh"):
-            return self.prompts.get("zh") or self.prompts.get("en") or DEFAULT_PROMPT_ZH
-        return self.prompts.get("en") or DEFAULT_PROMPT_EN
+        """
+        System prompt for a language: the tenant's own for that language, else its
+        English one, else the built-in default for that language, else English.
+        """
+        code = resolve_locale(locale)
+        return (
+            self.prompts.get(code)
+            or self.prompts.get("en")
+            or DEFAULT_PROMPTS.get(code)
+            or DEFAULT_PROMPT_EN
+        )
 
     def rate_limit_requests(self, settings: Settings) -> int:
         return self.limits.rate_limit_requests or settings.rate_limit_requests

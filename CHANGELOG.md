@@ -6,6 +6,11 @@ production service.
 ## Unreleased — BoWin Phase 1
 
 ### Changed
+- Non-English content is isolated (see docs/i18n.md): Chinese lives only in
+  `app/locales.py` (supported languages, default prompt) and
+  `app/widget/locales/zh.js` (widget labels). The core widget and prompts are
+  English; deleting `zh.js` makes the widget English-only with no language
+  button. `tests/test_locales.py` fails if Chinese text leaks into other files.
 - The LLM is called through the official `anthropic` SDK. Model, effort and
   token limit come from config (`ANTHROPIC_MODEL`, default `claude-haiku-5-5`;
   `ANTHROPIC_EFFORT`, default `low`; `MAX_TOKENS`, default 1024) and per tenant.

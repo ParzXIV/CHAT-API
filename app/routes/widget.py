@@ -15,10 +15,23 @@ router = APIRouter(tags=["widget"])
 WIDGET_DIR = Path(__file__).resolve().parent.parent / "widget"
 
 
+def _source(name: str) -> bytes:
+    """
+    File content. widget.js is served as a bundle: every language file in
+    widget/locales/ (alphabetical) in front of the core script, in one response,
+    so the whole widget still loads with a single <script> tag. No locale files
+    means an English-only widget.
+    """
+    if name != "widget.js":
+        return (WIDGET_DIR / name).read_bytes()
+    parts = sorted((WIDGET_DIR / "locales").glob("*.js")) + [WIDGET_DIR / "widget.js"]
+    return b"\n".join(part.read_bytes() for part in parts)
+
+
 @lru_cache
 def _asset(name: str) -> tuple[bytes, bytes, str]:
     """Raw bytes, gzipped bytes and a content-hash ETag, read once per process."""
-    content = (WIDGET_DIR / name).read_bytes()
+    content = _source(name)
     compressed = gzip.compress(content, compresslevel=9, mtime=0)
     etag = '"' + hashlib.sha256(content).hexdigest()[:16] + '"'
     return content, compressed, etag

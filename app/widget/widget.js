@@ -17,6 +17,37 @@
   var ds = script.dataset;
   var API = (ds.api || new URL(script.src, location.href).origin).replace(/\/+$/, '');
   var SITE = ds.site || '';
+  // Languages. English is built in; other languages are separate files in
+  // app/widget/locales/ that the server bundles in front of this script and that
+  // register themselves on window.__chatWidgetLocales (see docs/i18n.md). With no
+  // locale files the widget is English-only and shows no language button.
+  var LOCALES = {
+    en: {
+      short: 'EN',
+      labels: {
+        open: 'Chat with us',
+        close: 'Close',
+        reset: 'New conversation',
+        switchLanguage: 'Switch language',
+        placeholder: 'Type your message…',
+        send: 'Send',
+        stop: 'Stop',
+        greeting: 'Hello! How can I help you today?',
+        you: 'You',
+        error: 'Something went wrong. Please try again.',
+        retry: 'Retry',
+        privacy: 'General inquiries only. Do not share sensitive information.'
+      }
+    }
+  };
+  var registered = window.__chatWidgetLocales || {};
+  Object.keys(registered).forEach(function (code) {
+    var entry = registered[code];
+    if (/^[a-z]{2}$/.test(code) && code !== 'en' && entry && entry.labels) LOCALES[code] = entry;
+  });
+  var CODES = Object.keys(LOCALES);
+  function hasLocale(code) { return Object.prototype.hasOwnProperty.call(LOCALES, code); }
+
   // The accent is written into a <style> block, so only a plain hex colour is
   // accepted: anything else (e.g. "red;}</style><img onerror=...>") falls back
   // to the default instead of being injected into the page.
@@ -27,40 +58,9 @@
     accent: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(ds.accent || '') ? ds.accent : DEFAULT_ACCENT,
     theme: ds.theme || 'auto',
     position: ds.position === 'left' ? 'left' : 'right',
-    locale: ds.locale === 'zh' ? 'zh' : 'en'
+    locale: hasLocale(ds.locale) ? ds.locale : 'en'
   };
   var STORAGE_KEY = 'chat-widget:' + (SITE || location.origin);
-
-  var LABELS = {
-    en: {
-      open: 'Chat with us',
-      close: 'Close',
-      reset: 'New conversation',
-      lang: '中文',
-      placeholder: 'Type your message…',
-      send: 'Send',
-      stop: 'Stop',
-      greeting: 'Hello! How can I help you today?',
-      you: 'You',
-      error: 'Something went wrong. Please try again.',
-      retry: 'Retry',
-      privacy: 'General inquiries only. Do not share sensitive information.'
-    },
-    zh: {
-      open: '在线咨询',
-      close: '关闭',
-      reset: '新对话',
-      lang: 'EN',
-      placeholder: '输入您的问题…',
-      send: '发送',
-      stop: '停止',
-      greeting: '您好！请问有什么可以帮您？',
-      you: '您',
-      error: '出了点问题，请重试。',
-      retry: '重试',
-      privacy: '仅限一般咨询，请勿分享敏感信息。'
-    }
-  };
 
   /* ---------------------------------------------------------------- state */
 
@@ -82,7 +82,7 @@
       return {
         messages: Array.isArray(data.messages) ? data.messages : [],
         sessionId: data.sessionId || newSessionId(),
-        locale: data.locale === 'zh' ? 'zh' : cfg.locale
+        locale: hasLocale(data.locale) ? data.locale : cfg.locale
       };
     } catch (e) {
       return null;
@@ -96,7 +96,12 @@
   }
 
   function t(key) {
-    return LABELS[state.locale][key];
+    var labels = (LOCALES[state.locale] || LOCALES.en).labels;
+    return labels[key] !== undefined ? labels[key] : LOCALES.en.labels[key];
+  }
+
+  function nextLocale() {
+    return CODES[(CODES.indexOf(state.locale) + 1) % CODES.length];
   }
 
   /* ---------------------------------------------------------------- theme */
@@ -235,8 +240,9 @@
     el.close.setAttribute('aria-label', t('close'));
     el.reset.setAttribute('aria-label', t('reset'));
     el.reset.title = t('reset');
-    el.lang.textContent = t('lang');
-    el.lang.setAttribute('aria-label', state.locale === 'en' ? 'Switch to Chinese' : '切换到英文');
+    el.lang.hidden = CODES.length < 2;
+    el.lang.textContent = LOCALES[nextLocale()].short || nextLocale().toUpperCase();
+    el.lang.setAttribute('aria-label', t('switchLanguage'));
     el.input.placeholder = t('placeholder');
     el.send.textContent = streaming ? t('stop') : t('send');
     el.retry.textContent = t('retry');
@@ -418,7 +424,7 @@
   }
 
   function toggleLocale() {
-    state.locale = state.locale === 'en' ? 'zh' : 'en';
+    state.locale = nextLocale();
     save();
     applyLabels();
     renderMessages();

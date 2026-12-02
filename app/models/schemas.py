@@ -2,8 +2,10 @@
 Pydantic models for API request/response schemas.
 """
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Literal, Optional
+
+from app.locales import SUPPORTED_LOCALES
 
 
 # Hard ceilings on what a client may send. They bound cost and log abuse; the
@@ -33,7 +35,14 @@ class ChatRequest(BaseModel):
     )
     messages: list[ChatMessage] = Field(..., max_length=MAX_HISTORY_MESSAGES, description="Conversation history")
     page_url: str = Field("", max_length=2000, description="Current page URL for context")
-    locale: Literal["en", "zh"] = Field("en", description="Response language preference")
+    locale: str = Field("en", max_length=10, description="Response language preference (see app/locales.py)")
+
+    @field_validator("locale")
+    @classmethod
+    def _supported_locale(cls, value: str) -> str:
+        if value not in SUPPORTED_LOCALES:
+            raise ValueError(f"locale must be one of {', '.join(SUPPORTED_LOCALES)}")
+        return value
 
 
 class ChatResponse(BaseModel):

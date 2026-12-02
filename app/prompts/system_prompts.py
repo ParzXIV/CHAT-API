@@ -2,9 +2,9 @@
 System prompts for the chat assistant.
 
 Resolution order:
-1. SYSTEM_PROMPT_FILE: path to a JSON file shaped {"en": "...", "zh": "..."}
-2. SYSTEM_PROMPT_EN / SYSTEM_PROMPT_ZH environment variables
-3. The generic defaults below
+1. SYSTEM_PROMPT_FILE: path to a JSON file shaped {"en": "...", "<lang>": "..."}
+2. SYSTEM_PROMPT_EN / SYSTEM_PROMPT_<LANG> environment variables
+3. The generic English default below, and the defaults of other languages in app/locales.py
 
 Per-site prompts live in deployment configs (see deployments/), not here.
 """
@@ -15,6 +15,7 @@ from pathlib import Path
 from functools import lru_cache
 
 from app.config import get_settings
+from app.locales import DEFAULT_PROMPTS, SUPPORTED_LOCALES, resolve_locale
 
 logger = logging.getLogger(__name__)
 
@@ -33,21 +34,6 @@ DEFAULT_PROMPT_EN = """You are the friendly assistant for this website.
 - This is a general-inquiry assistant: remind visitors not to share sensitive or confidential information here.
 """
 
-DEFAULT_PROMPT_ZH = """您是本网站的友好助手。
-
-## 您的角色
-- 回答访客关于本机构、其产品或服务以及联系方式的问题
-- 帮助访客找到合适的页面或下一步行动
-- 态度温和、简洁、专业
-
-## 规则
-- 只陈述本提示词中出现的事实。绝不编造价格、日期、可用性、人名、政策或承诺。
-- 不确定的问题要坦率说明，并引导访客前往网站的联系页面。
-- 通常用 2-4 句话回答，访客要求详情时再展开。
-- 用访客使用的语言回复。
-- 这是一个通用咨询助手：提醒访客不要在此分享敏感或机密信息。
-"""
-
 
 @lru_cache
 def load_prompts() -> dict:
@@ -55,7 +41,7 @@ def load_prompts() -> dict:
     Load system prompts from configuration.
 
     Returns:
-        Dict with 'en' and 'zh' keys containing prompt strings
+        Dict with an entry per supported language containing prompt strings
     """
     settings = get_settings()
     prompts = {}
@@ -77,15 +63,16 @@ def load_prompts() -> dict:
         prompts['en'] = settings.system_prompt_en
         logger.info("Loaded EN prompt from environment variable")
 
-    if settings.system_prompt_zh:
-        prompts['zh'] = settings.system_prompt_zh
-        logger.info("Loaded ZH prompt from environment variable")
+    for code in SUPPORTED_LOCALES:
+        if code != 'en' and getattr(settings, f"system_prompt_{code}", None):
+            prompts[code] = getattr(settings, f"system_prompt_{code}")
+            logger.info(f"Loaded {code.upper()} prompt from environment variable")
 
     # Fall back to generic defaults
     if 'en' not in prompts:
         prompts['en'] = DEFAULT_PROMPT_EN
-    if 'zh' not in prompts:
-        prompts['zh'] = DEFAULT_PROMPT_ZH
+    for code, text in DEFAULT_PROMPTS.items():
+        prompts.setdefault(code, text)
 
     return prompts
 
@@ -95,14 +82,11 @@ def get_system_prompt(locale: str) -> str:
     Get the appropriate system prompt based on locale.
 
     Args:
-        locale: Language locale ('en', 'zh', etc.)
+        locale: Language locale ('en', 'zh', 'zh-CN', ...); unsupported values mean English
 
     Returns:
         System prompt string in the requested language
     """
     prompts = load_prompts()
-
-    if locale.startswith("zh"):
-        return prompts.get('zh', prompts.get('en', DEFAULT_PROMPT_EN))
-
-    return prompts.get('en', DEFAULT_PROMPT_EN)
+    code = resolve_locale(locale)
+    return prompts.get(code) or prompts.get('en', DEFAULT_PROMPT_EN)
